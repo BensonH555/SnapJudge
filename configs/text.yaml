@@ -31,7 +31,7 @@ training:
   weight_decay: 0.01
   logging_steps: 100
   dataloader_num_workers: 2
-  seed: 7
+  seed: 42
 
 inference:
   batch_size: 64

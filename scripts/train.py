@@ -8,23 +8,22 @@ import gc
 import glob
 import json
 
-import numpy as np
 import torch
 import yaml
 from datasets import Dataset
 from peft import LoraConfig, TaskType, get_peft_model
-from sklearn.metrics import roc_auc_score
 from transformers import DataCollatorWithPadding, Trainer, TrainingArguments
 
-from inference import load_base_model, load_model, load_split, make_windows, score_texts
+from inference import HEAD_INDEX, load_base_model, load_model, load_split, make_windows, score_texts, selection_score
 from preprocess import clean_text
 
 
 def load_passages(cfg, split):
+    """Passages and their classifier outputs (0 human, 1 generated, 2 polished)."""
     ds = load_split(cfg["data"]["path"], cfg["data"]["config"], split)
-    rows = [r for r in zip(ds["text"], ds["label_id"], ds["family"]) if r[0]]
-    texts, labels, families = map(list, zip(*rows))
-    return texts, labels, families
+    rows = [(text, HEAD_INDEX[label]) for text, label in zip(ds["text"], ds["label"]) if text]
+    texts, labels = map(list, zip(*rows))
+    return texts, labels
 
 
 def make_window_dataset(texts, labels, tokenizer, cfg):
@@ -40,18 +39,6 @@ def make_window_dataset(texts, labels, tokenizer, cfg):
     )
 
 
-def macro_auroc(families, labels, scores):
-    """Mean over generator families of AUROC(AI passages of the family vs all human passages)."""
-    families, labels, scores = np.asarray(families), np.asarray(labels), np.asarray(scores, dtype=float)
-    human = scores[labels == 0]
-    aurocs = []
-    for family in sorted(set(families[labels == 1])):
-        ai = scores[(labels == 1) & (families == family)]
-        y = np.r_[np.zeros(len(human)), np.ones(len(ai))]
-        aurocs.append(roc_auc_score(y, np.r_[human, ai]))
-    return float(np.mean(aurocs))
-
-
 def train(cfg):
     t, lc = cfg["training"], cfg["lora"]
     world_size = int(os.environ.get("WORLD_SIZE", 1))
@@ -59,7 +46,7 @@ def train(cfg):
     assert rest == 0, "effective_batch_size must be a multiple of per_device_train_batch_size x GPUs"
     torch.manual_seed(t["seed"])
 
-    texts, labels, _ = load_passages(cfg, "train")
+    texts, labels = load_passages(cfg, "train")
     model, tokenizer = load_base_model(cfg)
     lora_config = LoraConfig(
         task_type=TaskType.SEQ_CLS,
@@ -104,18 +91,18 @@ def train(cfg):
 
 def select_epoch(cfg):
     out = cfg["training"]["output_dir"]
-    texts, labels, families = load_passages(cfg, "validation")
+    texts, labels = load_passages(cfg, "validation")
     results = []
     checkpoints = sorted(glob.glob(os.path.join(out, "checkpoint-*")), key=lambda p: int(p.rsplit("-", 1)[1]))
     for checkpoint in checkpoints:
         model, tokenizer = load_model(cfg, checkpoint)
         scores = score_texts(model, tokenizer, texts, cfg)
-        results.append({"checkpoint": checkpoint, "val_auroc": macro_auroc(families, labels, scores)})
+        results.append({"checkpoint": checkpoint, "val_accuracy": selection_score(scores, labels)})
         print(results[-1], flush=True)
         del model
         gc.collect()
         torch.cuda.empty_cache()
-    best = max(results, key=lambda r: r["val_auroc"])  # ties -> earlier epoch
+    best = max(results, key=lambda r: r["val_accuracy"])  # ties -> earlier epoch
     with open(os.path.join(out, "selection.json"), "w") as f:
         json.dump({"best_checkpoint": best["checkpoint"], "epochs": results}, f, indent=1)
     print(f"Selected {best['checkpoint']}")

@@ -8,15 +8,13 @@ import glob
 import json
 import math
 
-import numpy as np
 import torch
 import torch.distributed as dist
 import yaml
 from peft import LoraConfig, get_peft_model
-from sklearn.metrics import roc_auc_score
 from torch.utils.data import DataLoader, DistributedSampler
 
-from inference import load_split
+from inference import HEAD_INDEX, load_split, selection_score
 from inference_image import Head, ImageDataset, build_processor, collate_fn, forward, load_backbone, load_model, score_images
 
 
@@ -29,18 +27,6 @@ class Wrap(torch.nn.Module):
 
     def forward(self, enc):
         return forward(self.m, self.h, enc)
-
-
-def macro_auroc(families, labels, scores):
-    """Mean over generator families of AUROC(AI images of the family vs all human images)."""
-    families, labels, scores = np.asarray(families), np.asarray(labels), np.asarray(scores, dtype=float)
-    human = scores[labels == 0]
-    aurocs = []
-    for family in sorted(set(families[labels == 1])):
-        ai = scores[(labels == 1) & (families == family)]
-        y = np.r_[np.zeros(len(human)), np.ones(len(ai))]
-        aurocs.append(roc_auc_score(y, np.r_[human, ai]))
-    return float(np.mean(aurocs))
 
 
 def train(cfg):
@@ -73,7 +59,7 @@ def train(cfg):
     head = Head(model.config.text_config.hidden_size).to(device)
     ddp = torch.nn.parallel.DistributedDataParallel(Wrap(model, head), device_ids=[rank], find_unused_parameters=True)
 
-    data = ImageDataset(load_split(cfg["data"]["path"], cfg["data"]["config"], "train"))
+    data = ImageDataset(load_split(cfg["data"]["path"], cfg["data"].get("config"), "train"))
     sampler = DistributedSampler(data, world_size, rank, shuffle=True, seed=t["seed"])
     loader = DataLoader(
         data,
@@ -120,21 +106,20 @@ def train(cfg):
 
 def select_epoch(cfg):
     out = cfg["training"]["output_dir"]
-    val = load_split(cfg["data"]["path"], cfg["data"]["config"], "validation")
-    labels, families = list(val["label_id"]), list(val["family"])
+    val = load_split(cfg["data"]["path"], cfg["data"].get("config"), "validation")
+    labels = [HEAD_INDEX[label] for label in val["label"]]
     data = ImageDataset(val)
     results = []
     checkpoints = sorted(glob.glob(os.path.join(out, "epoch-*")), key=lambda p: int(p.rsplit("-", 1)[1]))
     for checkpoint in checkpoints:
         model, head, processor, chat = load_model(cfg, checkpoint)
         scores = score_images(model, head, processor, chat, data, cfg["inference"]["batch_size"])
-        auroc = macro_auroc(families, labels, scores)
-        results.append({"checkpoint": checkpoint, "val_auroc": auroc})
+        results.append({"checkpoint": checkpoint, "val_accuracy": selection_score(scores, labels)})
         print(results[-1], flush=True)
         del model, head
         gc.collect()
         torch.cuda.empty_cache()
-    best = max(results, key=lambda r: r["val_auroc"])  # ties -> earlier epoch
+    best = max(results, key=lambda r: r["val_accuracy"])  # ties -> earlier epoch
     with open(os.path.join(out, "selection.json"), "w") as f:
         json.dump({"best_checkpoint": best["checkpoint"], "epochs": results}, f, indent=1)
     print(f"Selected {best['checkpoint']}")

@@ -1,12 +1,14 @@
 """
-Evaluate detector predictions on the test set at a fixed false-positive rate.
+Evaluate detector predictions on the test set.
 
-Reads prediction files written by scripts/inference.py or scripts/inference_image.py. A passage is classified
-as AI-generated if score >= threshold. For proofs and prose separately, prints the detection rate of every
-generator family and the Frontier and Open averages (unweighted means over the families).
+Reads prediction files written by scripts/inference.py or scripts/inference_image.py. For proofs and prose separately,
+prints the false-positive rate on human-written passages and, for every model, the share of its AI-polished and
+AI-generated passages that are flagged as not human-written and the share given the correct class, with the Frontier
+and Open averages (unweighted means over the models). With --thresholds the passages are classified again from their
+window scores.
 
 Usage:
-  python scripts/eval/evaluate.py --predictions latex_predictions.jsonl --detector latex --fpr 0.1%
+  python scripts/eval/evaluate.py --predictions latex_predictions.jsonl
 """
 
 import argparse
@@ -15,56 +17,69 @@ import json
 import numpy as np
 import pandas as pd
 
-# Thresholds of the released detectors (see README, "Thresholds")
-THRESHOLDS = {
-    "latex": {"0.1%": 0.9986114501953125, "0.05%": 0.9994887113571167, "0.01%": 0.9999279816031456, "0.005%": 0.9999589702010154, "0.001%": 0.9999960217535496},
-    "text": {"0.1%": 0.9995121955871582, "0.05%": 0.9997367536425591, "0.01%": 0.9999424217402937, "0.005%": 0.9999660922855138, "0.001%": 0.9999893260324001},
-    "image": {"0.1%": 0.9788680946826935, "0.05%": 0.9905976241827011, "0.01%": 0.9981755863428113, "0.005%": 0.9991849524974823, "0.001%": 0.9998685571908948},
-}
-FRONTIER = ["GPT-4.1", "GPT-5.1", "o4-mini", "Claude Sonnet 5", "Gemini 3.1 Pro"]
+LABELS = {0: "human", 1: "polished", 2: "generated"}
+FRONTIER = ["GPT-4.1", "GPT-5.1", "o4-mini", "Claude Sonnet 5", "Gemini 3.1 Pro",
+            "Claude Opus 5.5", "GPT-6 astra", "GPT-6 sol", "GPT-6 luna"]
+COLUMNS = ["polished: not human", "polished: correct", "generated: not human", "generated: correct"]
 
 
 def load_predictions(path):
-    """.jsonl or .csv prediction file; all values are kept as strings."""
+    """.jsonl or .csv prediction file."""
     if path.endswith(".csv"):
-        return pd.read_csv(path, dtype=str, keep_default_na=False)
+        df = pd.read_csv(path, keep_default_na=False)
+        df["window_scores"] = [json.loads(s) for s in df["window_scores"]]
+        return df
     with open(path) as f:
-        return pd.DataFrame([json.loads(line, parse_float=str, parse_int=str) for line in f])
+        return pd.DataFrame([json.loads(line) for line in f])
 
 
-def evaluate(df, threshold):
-    """Detection rate per family and Frontier / Open averages."""
-    scores = np.array([float(s) for s in df["score"]])
-    is_ai = (df["label_id"] == "1").values
-    flagged = scores >= threshold
-    families = df["family"].values
-    open_weight = sorted(set(families[is_ai]) - set(FRONTIER))
-    cells = {fam: flagged[is_ai & (families == fam)].mean() for fam in FRONTIER + open_weight}
-    cells["Frontier avg."] = np.mean([cells[fam] for fam in FRONTIER])
-    cells["Open avg."] = np.mean([cells[fam] for fam in open_weight])
-    return cells
+def classify(scores, thresholds):
+    if not scores:
+        return None
+    flagged = [g >= thresholds["threshold_generated"] for n, g in scores if n >= thresholds["threshold_not_human"]]
+    if not flagged:
+        return "human"
+    return "generated" if any(flagged) else "polished"
+
+
+def evaluate(df):
+    """False-positive rate and rates per model with Frontier / Open averages."""
+    true = df["label"].astype(int).map(LABELS).values
+    pred, models = df["prediction"].values, df["model"].values
+    cells = {}
+    for cls in ("polished", "generated"):
+        for model in set(models[true == cls]):
+            sel = (true == cls) & (models == model)
+            cells.setdefault(model, {})[f"{cls}: not human"] = np.mean(pred[sel] != "human")
+            cells[model][f"{cls}: correct"] = np.mean(pred[sel] == cls)
+    frontier = [m for m in FRONTIER if m in cells]
+    open_weight = sorted(set(cells) - set(FRONTIER))
+    for name, group in (("Frontier avg.", frontier), ("Open avg.", open_weight)):
+        cells[name] = {c: np.mean([cells[m][c] for m in group if c in cells[m]] or [np.nan]) for c in COLUMNS}
+    rows = frontier + open_weight + ["Frontier avg.", "Open avg."]
+    return np.mean(pred[true == "human"] != "human"), pd.DataFrame([cells[m] for m in rows], index=rows, columns=COLUMNS)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Evaluate detector predictions at a fixed false-positive rate")
+    parser = argparse.ArgumentParser(description="Evaluate detector predictions on the test set")
     parser.add_argument("--predictions", required=True, help="Prediction file (.jsonl or .csv)")
-    parser.add_argument("--detector", choices=THRESHOLDS, help="Use the threshold of this released detector")
-    parser.add_argument("--fpr", default="0.1%", choices=["0.1%", "0.05%", "0.01%", "0.005%", "0.001%"])
-    parser.add_argument("--threshold", type=float, help="Threshold instead of --detector")
+    parser.add_argument("--thresholds", help="thresholds.json to classify the passages with instead of the saved predictions")
     args = parser.parse_args()
-    if args.threshold is None and not args.detector:
-        parser.error("give --detector or --threshold")
 
-    threshold = args.threshold if args.threshold is not None else THRESHOLDS[args.detector][args.fpr]
     df = load_predictions(args.predictions)
-    print("Threshold:", threshold)
+    if args.thresholds:
+        thresholds = json.load(open(args.thresholds))
+        df["prediction"] = [classify(s, thresholds) for s in df["window_scores"]]
 
     for register in ("proof", "prose"):
         sub = df[df["register"] == register]
-        cells = evaluate(sub, threshold)
-        print(f"\n{register}: {(sub['label_id'] == '1').sum()} AI-generated, {(sub['label_id'] == '0').sum()} human-written")
-        for key, value in cells.items():
-            print(f"  {key:<32} {value:.4f}")
+        counts = sub["label"].astype(int).map(LABELS).value_counts()
+        fpr, table = evaluate(sub)
+        print(f"\n{register}: {counts.get('human', 0)} human-written, {counts.get('polished', 0)} AI-polished, "
+              f"{counts.get('generated', 0)} AI-generated")
+        print(f"False-positive rate: {fpr:.4f}")
+        print(table.to_string(float_format=lambda x: f"{x:.4f}", na_rep="-"))
+
 
 if __name__ == "__main__":
     main()

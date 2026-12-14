@@ -1,19 +1,20 @@
 """
 Score images with the image detector SnapJudge.
 
-Adds a column `score`: the probability that the passage shown in the image is AI-generated.
+Every image is classified with the thresholds in the checkpoint's thresholds.json. Adds the columns `prediction`
+(human, polished or generated) and `window_scores` ([[non-human score, generated-minus-polished score]]).
 
 Usage:
   python scripts/inference_image.py \
     --config configs/image.yaml \
-    --checkpoint SnapJudge/image \
-    --dataset Benson555/SnapJudge \
-    --split test \
+    --checkpoint SnapJudge/three-class/image \
+    --dataset images.parquet \
     --output predictions.jsonl
 """
 
 import argparse
 import io
+import json
 import os
 
 import torch
@@ -24,7 +25,7 @@ from PIL import Image
 from torch.utils.data import DataLoader
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
-from inference import load_split, save
+from inference import CLASSES, HEAD_INDEX, classify, load_split, save, window_scores
 
 Image.MAX_IMAGE_PIXELS = None
 
@@ -35,7 +36,7 @@ class Head(torch.nn.Module):
     def __init__(self, hidden_size):
         super().__init__()
         self.ln = torch.nn.LayerNorm(hidden_size)
-        self.fc = torch.nn.Linear(hidden_size, 2, bias=False)
+        self.fc = torch.nn.Linear(hidden_size, len(CLASSES), bias=False)
 
     def forward(self, h):
         return self.fc(self.ln(h))
@@ -52,7 +53,7 @@ class ImageDataset(torch.utils.data.Dataset):
         row = self.ds[i]
         image = row["image"]
         image = Image.open(io.BytesIO(image["bytes"]) if image["bytes"] else image["path"]).convert("RGB")
-        return image, row.get("label_id", -1)
+        return image, HEAD_INDEX.get(row.get("label"), -1)
 
 
 def build_processor(cfg):
@@ -113,24 +114,25 @@ def score_images(model, head, processor, chat, data, batch_size, device="cuda"):
     scores = []
     for enc in loader:
         enc = {k: v.to(device, non_blocking=True) for k, v in enc.items()}
-        scores += forward(model, head, enc).softmax(-1)[:, 1].tolist()
+        scores += [[s] for s in window_scores(forward(model, head, enc))]
     return scores
 
 
 def main():
     parser = argparse.ArgumentParser(description="Score images with SnapJudge")
     parser.add_argument("--config", required=True, help="configs/image.yaml")
-    parser.add_argument("--checkpoint", required=True, help="Trained adapter + head.pt (local directory)")
+    parser.add_argument("--checkpoint", required=True, help="Trained adapter, head.pt and thresholds.json (local directory)")
     parser.add_argument("--dataset", default=None, help="Hugging Face dataset, local copy, or .parquet file with an image column")
     parser.add_argument("--split", default="test")
     parser.add_argument("--output", required=True, help="Output file (.jsonl or .csv)")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(open(args.config))
-    ds = load_split(args.dataset or cfg["data"]["path"], cfg["data"]["config"], args.split)
+    thresholds = json.load(open(os.path.join(args.checkpoint, "thresholds.json")))
+    ds = load_split(args.dataset or cfg["data"]["path"], cfg["data"].get("config"), args.split)
     model, head, processor, chat = load_model(cfg, args.checkpoint)
     scores = score_images(model, head, processor, chat, ImageDataset(ds), cfg["inference"]["batch_size"])
-    save(ds, scores, args.output)
+    save(ds, [classify(s, thresholds) for s in scores], scores, args.output)
     print(f"Scored {len(ds)} images. Saved to {args.output}")
 
 
