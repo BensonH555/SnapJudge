@@ -64,11 +64,12 @@ def main():
     parser = argparse.ArgumentParser(description="Evaluate detector predictions on the test set")
     parser.add_argument("--predictions", required=True, help="Prediction file (.jsonl or .csv)")
     parser.add_argument("--thresholds", help="thresholds.json to classify the passages with instead of the saved predictions")
+    parser.add_argument("--fpr", default="0.005%", choices=["0.1%", "0.05%", "0.01%", "0.005%", "0.001%"])
     args = parser.parse_args()
 
     df = load_predictions(args.predictions)
     if args.thresholds:
-        thresholds = json.load(open(args.thresholds))
+        thresholds = json.load(open(args.thresholds))["thresholds"][args.fpr]
         df["prediction"] = [classify(s, thresholds) for s in df["window_scores"]]
 
     for register in ("proof", "prose"):

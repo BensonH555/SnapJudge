@@ -124,11 +124,12 @@ def main():
     parser.add_argument("--checkpoint", required=True, help="Trained adapter, head.pt and thresholds.json (local directory)")
     parser.add_argument("--dataset", default=None, help="Hugging Face dataset, local copy, or .parquet file with an image column")
     parser.add_argument("--split", default="test")
+    parser.add_argument("--fpr", default="0.005%", choices=["0.1%", "0.05%", "0.01%", "0.005%", "0.001%"])
     parser.add_argument("--output", required=True, help="Output file (.jsonl or .csv)")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(open(args.config))
-    thresholds = json.load(open(os.path.join(args.checkpoint, "thresholds.json")))
+    thresholds = json.load(open(os.path.join(args.checkpoint, "thresholds.json")))["thresholds"][args.fpr]
     ds = load_split(args.dataset or cfg["data"]["path"], cfg["data"].get("config"), args.split)
     model, head, processor, chat = load_model(cfg, args.checkpoint)
     scores = score_images(model, head, processor, chat, ImageDataset(ds), cfg["inference"]["batch_size"])

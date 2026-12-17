@@ -85,13 +85,16 @@ Each row of the output gives the `verdict`, the number of `windows`, the `genera
 
 ## Thresholds
 
-Let `z_human`, `z_generated` and `z_polished` be the logits of a window. The window is not human-written if `logsumexp(z_generated, z_polished) - z_human >= t_not_human`; it is then AI-generated if `z_generated - z_polished >= t_generated` and AI-polished otherwise. A passage is AI-generated if any of its windows is, otherwise AI-polished if any of its windows is, and otherwise human-written. The thresholds are in `thresholds.json` of each model folder.
+Let `z_human`, `z_generated` and `z_polished` be the logits of a window. The window is not human-written if `logsumexp(z_generated, z_polished) - z_human >= t_not_human`; it is then AI-generated if `z_generated - z_polished >= t_generated` and AI-polished otherwise. A passage is AI-generated if any of its windows is, otherwise AI-polished if any of its windows is, and otherwise human-written. The thresholds are in `thresholds.json` of each model folder, and `--fpr` selects the false-positive rate (default `0.005%`).
 
-| Detector | `t_not_human` | `t_generated` |
-|---|---|---|
-| LaTeX | 11.20847791260897 | 9.836561024000002 |
-| Text-based | 11.956236158275674 | 10.595131635665895 |
-| SnapJudge | 10.58141622472989 | -5.27596765756607 |
+| Detector | Threshold | FPR 0.1% | FPR 0.05% | FPR 0.01% | FPR 0.005% | FPR 0.001% |
+|---|---|---|---|---|---|---|
+| LaTeX | `t_not_human` | 9.533882428406034 | 9.921787045864843 | 10.763141456828011 | 11.17007509687441 | 11.911339479453456 |
+| LaTeX | `t_generated` | 8.173609138 | 8.127390146 | 5.61150909 | -5.921986699 | -9.250358462 |
+| Text-based | `t_not_human` | 9.218882373530938 | 9.699637898305959 | 10.767836682773352 | 11.217452329585441 | 11.88922201014112 |
+| Text-based | `t_generated` | 9.952454567 | 9.952454567 | 9.842541218000001 | 9.746698856 | 8.5983153581 |
+| SnapJudge | `t_not_human` | 8.314440507490087 | 8.95274372621853 | 10.027953579639997 | 10.58141622472989 | 11.63892209263198 |
+| SnapJudge | `t_generated` | 8.10306167602539 | 7.9876145124435425 | 7.912968993186951 | 7.6071696281433105 | 5.255314588546753 |
 
 ## Evaluation
 

@@ -173,11 +173,12 @@ def main():
     parser.add_argument("--dataset", default=None, help="Hugging Face dataset, local copy, or .csv/.jsonl/.parquet file")
     parser.add_argument("--split", default="test")
     parser.add_argument("--text_col", default="text")
+    parser.add_argument("--fpr", default="0.005%", choices=["0.1%", "0.05%", "0.01%", "0.005%", "0.001%"])
     parser.add_argument("--output", required=True, help="Output file (.jsonl or .csv)")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(open(args.config))
-    thresholds = json.load(open(os.path.join(args.checkpoint, "thresholds.json")))
+    thresholds = json.load(open(os.path.join(args.checkpoint, "thresholds.json")))["thresholds"][args.fpr]
     ds = load_split(args.dataset or cfg["data"]["path"], cfg["data"].get("config"), args.split)
     model, tokenizer = load_model(cfg, args.checkpoint)
     scores = score_texts(model, tokenizer, list(ds[args.text_col]), cfg)

@@ -241,11 +241,12 @@ def main():
     parser.add_argument("--checkpoint", required=True, help="Trained adapter and thresholds.json (local directory)")
     parser.add_argument("--papers", required=True, nargs="+", help="arXiv IDs, local sources or a .txt file of them")
     parser.add_argument("--appendix", action="store_true", help="Also score the appendix")
+    parser.add_argument("--fpr", default="0.005%", choices=["0.1%", "0.05%", "0.01%", "0.005%", "0.001%"])
     parser.add_argument("--output", required=True, help="Output file (.jsonl)")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(open(args.config))
-    thresholds = json.load(open(os.path.join(args.checkpoint, "thresholds.json")))
+    thresholds = json.load(open(os.path.join(args.checkpoint, "thresholds.json")))["thresholds"][args.fpr]
     papers = list_papers(args.papers)
     model, tokenizer = load_model(cfg, args.checkpoint)
     with open(args.output, "w") as f:
