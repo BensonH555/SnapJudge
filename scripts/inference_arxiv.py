@@ -27,7 +27,7 @@ import urllib.request
 
 import yaml
 
-from inference import classify, load_model, score_texts
+from inference import classify, load_model, load_thresholds, score_texts
 from latex_sections import BEGIN_DOCUMENT, END_DOCUMENT, split_sections, strip_comments
 
 SOURCE_URL = "https://export.arxiv.org/e-print/{}"
@@ -242,11 +242,12 @@ def main():
     parser.add_argument("--papers", required=True, nargs="+", help="arXiv IDs, local sources or a .txt file of them")
     parser.add_argument("--appendix", action="store_true", help="Also score the appendix")
     parser.add_argument("--fpr", default="0.005%", choices=["0.1%", "0.05%", "0.01%", "0.005%", "0.001%"])
+    parser.add_argument("--polished_fpr", default="0.1%", choices=["1%", "0.1%"])
     parser.add_argument("--output", required=True, help="Output file (.jsonl)")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(open(args.config))
-    thresholds = json.load(open(os.path.join(args.checkpoint, "thresholds.json")))["thresholds"][args.fpr]
+    thresholds = load_thresholds(os.path.join(args.checkpoint, "thresholds.json"), args.fpr, args.polished_fpr)
     papers = list_papers(args.papers)
     model, tokenizer = load_model(cfg, args.checkpoint)
     with open(args.output, "w") as f:

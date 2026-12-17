@@ -98,6 +98,14 @@ def window_scores(logits):
     return torch.stack([torch.logaddexp(z[:, 1], z[:, 2]) - z[:, 0], z[:, 1] - z[:, 2]], 1).tolist()
 
 
+def load_thresholds(path, fpr, polished_fpr):
+    thresholds = json.load(open(path))["thresholds"]
+    return {
+        "threshold_not_human": thresholds["threshold_not_human"][fpr],
+        "threshold_generated": thresholds["threshold_generated"][polished_fpr],
+    }
+
+
 def classify(scores, thresholds):
     """Window scores of a passage -> human, polished or generated (None if the passage is empty)."""
     if not scores:
@@ -174,11 +182,12 @@ def main():
     parser.add_argument("--split", default="test")
     parser.add_argument("--text_col", default="text")
     parser.add_argument("--fpr", default="0.005%", choices=["0.1%", "0.05%", "0.01%", "0.005%", "0.001%"])
+    parser.add_argument("--polished_fpr", default="0.1%", choices=["1%", "0.1%"])
     parser.add_argument("--output", required=True, help="Output file (.jsonl or .csv)")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(open(args.config))
-    thresholds = json.load(open(os.path.join(args.checkpoint, "thresholds.json")))["thresholds"][args.fpr]
+    thresholds = load_thresholds(os.path.join(args.checkpoint, "thresholds.json"), args.fpr, args.polished_fpr)
     ds = load_split(args.dataset or cfg["data"]["path"], cfg["data"].get("config"), args.split)
     model, tokenizer = load_model(cfg, args.checkpoint)
     scores = score_texts(model, tokenizer, list(ds[args.text_col]), cfg)

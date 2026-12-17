@@ -25,7 +25,7 @@ from PIL import Image
 from torch.utils.data import DataLoader
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
-from inference import CLASSES, HEAD_INDEX, classify, load_split, save, window_scores
+from inference import CLASSES, HEAD_INDEX, classify, load_split, load_thresholds, save, window_scores
 
 Image.MAX_IMAGE_PIXELS = None
 
@@ -125,11 +125,12 @@ def main():
     parser.add_argument("--dataset", default=None, help="Hugging Face dataset, local copy, or .parquet file with an image column")
     parser.add_argument("--split", default="test")
     parser.add_argument("--fpr", default="0.005%", choices=["0.1%", "0.05%", "0.01%", "0.005%", "0.001%"])
+    parser.add_argument("--polished_fpr", default="0.1%", choices=["1%", "0.1%"])
     parser.add_argument("--output", required=True, help="Output file (.jsonl or .csv)")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(open(args.config))
-    thresholds = json.load(open(os.path.join(args.checkpoint, "thresholds.json")))["thresholds"][args.fpr]
+    thresholds = load_thresholds(os.path.join(args.checkpoint, "thresholds.json"), args.fpr, args.polished_fpr)
     ds = load_split(args.dataset or cfg["data"]["path"], cfg["data"].get("config"), args.split)
     model, head, processor, chat = load_model(cfg, args.checkpoint)
     scores = score_images(model, head, processor, chat, ImageDataset(ds), cfg["inference"]["batch_size"])

@@ -33,6 +33,14 @@ def load_predictions(path):
         return pd.DataFrame([json.loads(line) for line in f])
 
 
+def load_thresholds(path, fpr, polished_fpr):
+    thresholds = json.load(open(path))["thresholds"]
+    return {
+        "threshold_not_human": thresholds["threshold_not_human"][fpr],
+        "threshold_generated": thresholds["threshold_generated"][polished_fpr],
+    }
+
+
 def classify(scores, thresholds):
     if not scores:
         return None
@@ -65,11 +73,12 @@ def main():
     parser.add_argument("--predictions", required=True, help="Prediction file (.jsonl or .csv)")
     parser.add_argument("--thresholds", help="thresholds.json to classify the passages with instead of the saved predictions")
     parser.add_argument("--fpr", default="0.005%", choices=["0.1%", "0.05%", "0.01%", "0.005%", "0.001%"])
+    parser.add_argument("--polished_fpr", default="0.1%", choices=["1%", "0.1%"])
     args = parser.parse_args()
 
     df = load_predictions(args.predictions)
     if args.thresholds:
-        thresholds = json.load(open(args.thresholds))["thresholds"][args.fpr]
+        thresholds = load_thresholds(args.thresholds, args.fpr, args.polished_fpr)
         df["prediction"] = [classify(s, thresholds) for s in df["window_scores"]]
 
     for register in ("proof", "prose"):
