@@ -69,6 +69,20 @@ python scripts/inference_image.py \
   --output image_predictions.jsonl
 ```
 
+### Whole papers
+
+`scripts/inference_arxiv.py` runs the LaTeX detector on whole papers, given as arXiv IDs, local sources (a `.tex`, `.gz` or `.tar.gz` file or a folder) or a `.txt` file that lists one of them per line. It merges the `.tex` files of a paper and scores the running text and mathematics section by section. `--appendix` also scores the appendix.
+
+```bash
+python scripts/inference_arxiv.py \
+  --config configs/latex.yaml \
+  --checkpoint SnapJudge/three-class/latex \
+  --papers 2101.01234 math/0601001 \
+  --output papers.jsonl
+```
+
+Each row of the output gives the `verdict`, the number of `windows`, the `generated_fraction` and the `polished_fraction` of a paper, and the same values for each of its sections.
+
 ## Thresholds
 
 Let `z_human`, `z_generated` and `z_polished` be the logits of a window. The window is not human-written if `logsumexp(z_generated, z_polished) - z_human >= t_not_human`; it is then AI-generated if `z_generated - z_polished >= t_generated` and AI-polished otherwise. A passage is AI-generated if any of its windows is, otherwise AI-polished if any of its windows is, and otherwise human-written. The thresholds are in `thresholds.json` of each model folder.
